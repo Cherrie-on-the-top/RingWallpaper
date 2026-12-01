@@ -1,5 +1,5 @@
-// VideoWallpaper：把一段灰度循环视频放到桌面图标下方，实时随机上色。
-// 编译：见 build.sh。测试模式：VideoWallpaper --fast（几秒换一次配色）。
+// RingWallpaper：把一段灰度循环视频放到桌面图标下方，实时随机上色。
+// 编译：见 build.sh。测试模式：RingWallpaper --fast（几秒换一次配色）。
 import AppKit
 import AVFoundation
 import CoreVideo

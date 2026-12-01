@@ -7,6 +7,6 @@
 *.raw
 video/
 demos/
-VideoWallpaper.app/
+RingWallpaper.app/
 .DS_Store
 __pycache__/

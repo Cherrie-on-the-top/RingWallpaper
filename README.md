@@ -29,7 +29,7 @@ macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测
    tools/render.sh video/source.mp4 /tmp/ring-work 3264 1920 luma60.mp4
    ```
 
-2. 编译并打包成 `VideoWallpaper.app`（会把 `luma60.mp4` 拷进 app 包）：
+2. 编译并打包成 `RingWallpaper.app`（会把 `luma60.mp4` 拷进 app 包）：
 
    ```bash
    ./build.sh
@@ -38,7 +38,7 @@ macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测
 3. 运行：
 
    ```bash
-   open VideoWallpaper.app
+   open RingWallpaper.app
    ```
 
    状态栏会出现一个 ✦ 图标，可以换颜色、暂停、切镜头、退出。
