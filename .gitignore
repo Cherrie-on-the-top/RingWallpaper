@@ -1,0 +1,12 @@
+# 视频和构建产物只放本机，不进仓库：
+# - video/source.mp4 是原作者的视频，没有授权不能公开分发
+# - luma60.mp4 由 tools/render.sh 从原片生成（约 120 MB，超过 GitHub 单文件上限附近）
+# - demos/ 是演示录像（几百 MB）
+*.mp4
+*.mov
+*.raw
+video/
+demos/
+VideoWallpaper.app/
+.DS_Store
+__pycache__/
