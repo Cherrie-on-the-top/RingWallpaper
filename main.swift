@@ -3,6 +3,7 @@
 import AppKit
 import AVFoundation
 import CoreVideo
+import ImageIO
 import Metal
 import QuartzCore
 import simd
@@ -612,6 +613,16 @@ final class Renderer {
     /// 录演示时只录这一块屏幕（第一块）。
     var recorder: FrameRecorder?
     weak var recordLayer: CAMetalLayer?
+    /// 下一次画这块屏幕时顺带离屏画一份，GPU 画完后把像素交给回调（在 Metal 的完成线程上调用）。
+    var snapshotRequests: [ObjectIdentifier: (CVPixelBuffer) -> Void] = [:]
+
+    private func makeBGRA(_ w: Int, _ h: Int) -> CVPixelBuffer? {
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, [
+            kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+        ] as CFDictionary, &pb)
+        return pb
+    }
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -677,23 +688,29 @@ final class Renderer {
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         pass.colorAttachments[0].texture = nil
-        // 录演示：同一组参数再画一份到离屏画布（大小和屏幕画布相同，所以画面逐像素一致）
-        if let rec = recorder, layer === recordLayer, Int(ds.width) == rec.width, Int(ds.height) == rec.height,
-           let out = rec.nextBuffer() {
+        // 离屏再画一份（大小和屏幕画布相同，同一组参数，所以画面逐像素一致）：录演示、系统壁纸截图。
+        let w = Int(ds.width), h = Int(ds.height)
+        var extras: [(CVPixelBuffer, (CVPixelBuffer) -> Void)] = []
+        if let rec = recorder, layer === recordLayer, w == rec.width, h == rec.height, let out = rec.nextBuffer() {
+            extras.append((out, { rec.append($0) }))
+        }
+        if let done = snapshotRequests.removeValue(forKey: ObjectIdentifier(layer)), let out = makeBGRA(w, h) {
+            extras.append((out, done))
+        }
+        for (out, done) in extras {
             var t: CVMetalTexture?
-            if CVMetalTextureCacheCreateTextureFromImage(nil, cache, out, nil, .bgra8Unorm, rec.width, rec.height, 0, &t) == kCVReturnSuccess,
-               let t, let rt = CVMetalTextureGetTexture(t) {
-                pass.colorAttachments[0].texture = rt
-                if let e2 = cmd.makeRenderCommandEncoder(descriptor: pass) {
-                    e2.setRenderPipelineState(pipeline)
-                    e2.setFragmentTexture(tex, index: 0)
-                    e2.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-                    e2.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                    e2.endEncoding()
-                    cmd.addCompletedHandler { _ in _ = t; rec.append(out) }
-                }
-                pass.colorAttachments[0].texture = nil
+            guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, out, nil, .bgra8Unorm, w, h, 0, &t) == kCVReturnSuccess,
+                  let t, let rt = CVMetalTextureGetTexture(t) else { continue }
+            pass.colorAttachments[0].texture = rt
+            if let e2 = cmd.makeRenderCommandEncoder(descriptor: pass) {
+                e2.setRenderPipelineState(pipeline)
+                e2.setFragmentTexture(tex, index: 0)
+                e2.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+                e2.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e2.endEncoding()
+                cmd.addCompletedHandler { _ in _ = t; done(out) }
             }
+            pass.colorAttachments[0].texture = nil
         }
         cmd.present(drawable)
         cmd.addCompletedHandler { _ in _ = held }  // GPU 用完纹理前保持引用
@@ -773,8 +790,71 @@ final class WallpaperView: NSView {
         set { wantRunning = newValue; link?.isPaused = !newValue && drawnSerial == source.serial }
     }
 
+    /// 停住时也重画一次当前帧（系统壁纸截图要搭这一次绘制）。画完会自己再停。
+    func redrawOnce() { drawnSerial = -1; link?.isPaused = false }
+
     /// 窗口要丢弃时调用：display link 强引用着视图，不停掉就会一直空转。
     func stop() { link?.invalidate(); link = nil }
+}
+
+// MARK: - 系统壁纸跟随
+
+/// 切换 Space 的滑动动画由系统合成，只画系统壁纸，不画本程序的窗口，所以从全屏 app 滑回桌面时
+/// 会闪出原来的系统壁纸（约 0.3 秒）。办法：定时把当前画面存成图片、设为系统壁纸，动画里露出的
+/// 也就是星环。不读取、不记录、不还原用户原来的壁纸：退出后系统壁纸停在最后一张星环截图，
+/// 想换回别的壁纸由用户在系统设置里自己选。
+final class SystemWallpaperSync {
+    static let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("RingWallpaper", isDirectory: true)
+
+    /// 录演示时不额外截图。
+    let enabled = env["VW_NO_SYSWALL"] == nil && env["VW_RECORD"] == nil
+    private let queue = DispatchQueue(label: "syswall", qos: .utility)
+    private var slot: [String: Int] = [:]   // 两个文件轮流写：写的永远不是正在当壁纸的那张
+    private var busy: Set<String> = []
+
+    init() { try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true) }
+
+    static func uuid(_ screen: NSScreen) -> String? {
+        guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let u = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, u) as String
+    }
+
+    /// 请渲染器下次画这块屏幕时离屏画一份，存成 JPEG 后设为系统壁纸。主线程调用。
+    func capture(_ screen: NSScreen, layer: CAMetalLayer, renderer: Renderer) {
+        guard enabled, let uuid = Self.uuid(screen), !busy.contains(uuid) else { return }
+        busy.insert(uuid)
+        let k = (slot[uuid] ?? 0) ^ 1
+        slot[uuid] = k
+        let url = Self.dir.appendingPathComponent("当前画面-\(uuid)-\(k).jpg")
+        renderer.snapshotRequests[ObjectIdentifier(layer)] = { [queue] pb in
+            queue.async {
+                let ok = Self.writeJPEG(pb, to: url)
+                DispatchQueue.main.async {
+                    self.busy.remove(uuid)
+                    guard ok, let s = NSScreen.screens.first(where: { Self.uuid($0) == uuid }) else { return }
+                    do {
+                        try NSWorkspace.shared.setDesktopImageURL(url, for: s, options: [
+                            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, .allowClipping: true])
+                    } catch { print("设系统壁纸失败：\(error)"); fflush(stdout) }
+                }
+            }
+        }
+    }
+
+    private static func writeJPEG(_ pb: CVPixelBuffer, to url: URL) -> Bool {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb), let cs = CGColorSpace(name: CGColorSpace.displayP3),
+              let ctx = CGContext(data: base, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), bitsPerComponent: 8,
+                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: cs,
+                                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+              let img = ctx.makeImage(),
+              let dst = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        return CGImageDestinationFinalize(dst)
+    }
 }
 
 // MARK: - 应用
@@ -782,6 +862,7 @@ final class WallpaperView: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var source: FrameSource!
     let renderer = Renderer()
+    let wallSync = SystemWallpaperSync()
     /// 每块屏幕一个窗口，按显示器 ID 记。
     var screens: [CGDirectDisplayID: (window: NSWindow, view: WallpaperView)] = [:]
     var statusItem: NSStatusItem!
@@ -816,6 +897,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in colors.tick() }.tolerance = 0.5
+        // 系统壁纸跟随：启动 2 秒后先设一次，之后每 wallInterval 秒（默认 15）一次；停在静态帧时不截。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.syncSystemWallpaper() }
+        Timer.scheduledTimer(withTimeInterval: wallInterval, repeats: true) { [weak self] _ in self?.syncSystemWallpaper() }.tolerance = 2
 
         let nc = NotificationCenter.default, wc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.syncWindows() }
@@ -836,6 +920,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateRunning()
     }
 
+    let wallInterval: TimeInterval = env["VW_SYSWALL_SECONDS"].flatMap(Double.init) ?? 15
+
+    /// 停在静态帧（低电量、手动暂停）时只截一次，让系统壁纸和停住的画面一致；屏幕睡眠、切走用户时不截。
+    var staticCaptured = false
+
+    func syncSystemWallpaper() {
+        guard !screensAsleep, !sessionInactive else { return }
+        let stopped = lastRun != true
+        if stopped { if staticCaptured { return }; staticCaptured = true }
+        for screen in NSScreen.screens {
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  let v = screens[id]?.view else { continue }
+            wallSync.capture(screen, layer: v.metalLayer, renderer: renderer)
+            if stopped { v.redrawOnce() }
+        }
+    }
+
     /// 屏幕睡眠、切换用户、手动暂停、低电量模式时停在当前这一帧（静态画面），其余时候一直渲染。
     func updateRunning() {
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled || env["VW_LOWPOWER"] != nil
@@ -843,6 +944,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if run != lastRun {
             let why = userPaused ? "手动暂停" : screensAsleep ? "屏幕睡眠" : sessionInactive ? "已切换到其他用户" : "低电量模式"
             print("[\(Date())] \(run ? "开始渲染" : "停在静态帧（\(why)）")"); fflush(stdout); lastRun = run
+            staticCaptured = false
+            if !run { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.syncSystemWallpaper() } }
         }
         screens.values.forEach { $0.view.running = run }
     }
