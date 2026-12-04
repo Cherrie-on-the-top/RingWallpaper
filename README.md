@@ -82,4 +82,4 @@ macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测
 
 ## 许可
 
-代码使用 MIT 许可，见 `LICENSE`。视频素材属于 Jakub Trzebiatowski，不在许可范围内。
+代码使用 MIT 许可，见 `LICENSE`。视频素材属于 Jakub Trzebiatowski，不在许可范围内，见 `NOTICE`。
