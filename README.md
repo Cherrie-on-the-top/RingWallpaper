@@ -6,6 +6,35 @@
 
 视频素材来自 Jakub Trzebiatowski（X 用户 [@Jacob_Treb](https://x.com/Jacob_Treb/status/2127518566668714143)）的帖子，版权归原作者。仓库里只有代码，不含视频文件，也不提供打包好的 app（app 里会带上视频）。
 
+## Quick start (English)
+
+Requirements: an Apple silicon Mac. Rendering (step 2) uses Apple's ML frame interpolation and needs macOS 15.4 or later; the finished app runs on macOS 14 or later. You also need Xcode Command Line Tools (`xcode-select --install`), and Python 3 with `opencv-python` and `numpy` (`pip3 install opencv-python numpy`).
+
+1. Save the first video from [Jakub's post](https://x.com/Jacob_Treb/status/2127518566668714143) as `video/source.mp4` in this folder (create the `video` folder first).
+2. Render the 60fps wallpaper loop. This needs about 3 GB of temporary space and takes about 4 minutes on an M5:
+
+   ```bash
+   tools/render.sh video/source.mp4 /tmp/ring-work 3264 1920 luma60.mp4
+   ```
+
+3. Build the app. This copies `luma60.mp4` into the app bundle:
+
+   ```bash
+   ./build.sh
+   ```
+
+4. Run it:
+
+   ```bash
+   open RingWallpaper.app
+   ```
+
+   A ✦ icon appears in the menu bar. Use it to change colors, pause, switch the camera mode (fixed, breathing or drifting) or quit.
+
+The app sets a snapshot of the current frame as your system wallpaper every 15 seconds, so the Space-switch animation shows the ring too. It does not save your previous wallpaper. After you quit, pick a new one in System Settings if you want.
+
+The rest of this README is in Chinese.
+
 ## 效果
 
 - **画面**：原片做了防抖，残余晃动小于 1 像素；首尾无缝循环；用 Apple 的 ML 插帧补到 60fps，插出来的帧清晰度约为原帧的 93%。
@@ -21,7 +50,7 @@
 
 ## 系统要求
 
-macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测过。
+Apple 芯片。运行 app 要 macOS 14 或以上；生成壁纸视频（`tools/render.sh`）用到 Apple 的 ML 插帧，要 macOS 15.4 或以上。在一台 Apple M5、2880×1864 屏幕上测过。
 
 ## 构建和运行
 
