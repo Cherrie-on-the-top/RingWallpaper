@@ -2,7 +2,9 @@
 
 一段星环视频做成的 macOS 动态壁纸。离线运行，60fps，颜色随机慢变，镜头有三种模式。
 
-视频素材来自 X 用户 [@Jacob_Treb](https://x.com/Jacob_Treb/status/2127518566668714143) 的帖子，版权归原作者。仓库里不含视频文件。
+> **Credit:** the ring video is by **Jakub Trzebiatowski** ([@Jacob_Treb](https://x.com/Jacob_Treb/status/2127518566668714143) on X). All rights to the footage belong to him. This repo contains only the code that turns it into a live macOS wallpaper — no video files.
+
+视频素材来自 Jakub Trzebiatowski（X 用户 [@Jacob_Treb](https://x.com/Jacob_Treb/status/2127518566668714143)）的帖子，版权归原作者。仓库里只有代码，不含视频文件，也不提供打包好的 app（app 里会带上视频）。
 
 ## 效果
 
@@ -23,19 +25,20 @@ macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测
 
 ## 构建和运行
 
-1. 生成壁纸视频（需要原片、`python3` 和 `opencv-python`、`numpy`、Xcode 命令行工具；中间文件约 3 GB，M5 上约 4 分钟）：
+1. 准备原片：从上面的原帖保存第一段视频，放到 `video/source.mp4`。
+2. 生成壁纸视频（需要原片、`python3` 和 `opencv-python`、`numpy`、Xcode 命令行工具；中间文件约 3 GB，M5 上约 4 分钟）：
 
    ```bash
    tools/render.sh video/source.mp4 /tmp/ring-work 3264 1920 luma60.mp4
    ```
 
-2. 编译并打包成 `RingWallpaper.app`（会把 `luma60.mp4` 拷进 app 包）：
+3. 编译并打包成 `RingWallpaper.app`（会把 `luma60.mp4` 拷进 app 包）：
 
    ```bash
    ./build.sh
    ```
 
-3. 运行：
+4. 运行：
 
    ```bash
    open RingWallpaper.app
@@ -76,3 +79,7 @@ macOS 14 或以上，Apple 芯片。在一台 Apple M5、2880×1864 屏幕上测
   - `tools/interp.swift`：ML 插帧和 10-bit HEVC 编码。
   - `tools/compose60.py`：合成 60fps，校准每帧细节强度。
 - `docs/验收报告.md`：各项指标的实测结果。
+
+## 许可
+
+代码使用 MIT 许可，见 `LICENSE`。视频素材属于 Jakub Trzebiatowski，不在许可范围内。
